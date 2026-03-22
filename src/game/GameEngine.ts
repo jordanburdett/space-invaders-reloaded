@@ -294,6 +294,9 @@ export class GameEngine {
         this.audio?.toggleMute()
         this.notifyChange()
       }
+      if (e.code === 'Enter' && this.state.screen === GameScreen.GAME_OVER) {
+        this.restartGame()
+      }
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
         e.preventDefault()
       }
