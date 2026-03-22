@@ -7,6 +7,7 @@ import {
   bunkerAABBTest,
 } from '../bunkers.ts'
 import { BUNKER_W, BUNKER_H, BUNKER_COUNT } from '../constants.ts'
+import { computeUfoScore } from '../GameEngine.ts'
 
 // ---------------------------------------------------------------------------
 // createBunkerPixels — initial shape
@@ -194,13 +195,6 @@ describe('bunkerAABBTest', () => {
 // UFO score formula
 // ---------------------------------------------------------------------------
 describe('UFO score formula', () => {
-  // shotCount % 16 === 7 → 300, otherwise one of [50,100,150]
-  const computeUfoScore = (shots: number): 300 | 50 | 100 | 150 => {
-    if (shots % 16 === 7) return 300
-    const pick = Math.floor(Math.random() * 3)
-    return ([50, 100, 150] as const)[pick]
-  }
-
   it('returns 300 when shotCount % 16 === 7', () => {
     expect(computeUfoScore(7)).toBe(300)
     expect(computeUfoScore(23)).toBe(300)

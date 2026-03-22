@@ -141,6 +141,16 @@ export function aabbOverlap(
 }
 
 // ---------------------------------------------------------------------------
+// UFO score formula (pure, exported for testing)
+// ---------------------------------------------------------------------------
+
+export function computeUfoScore(shotsFired: number): number {
+  if (shotsFired % 16 === 7) return 300
+  const pick = Math.floor(Math.random() * 3)
+  return [50, 100, 150][pick]
+}
+
+// ---------------------------------------------------------------------------
 // GameEngine
 // ---------------------------------------------------------------------------
 
@@ -202,6 +212,7 @@ export class GameEngine {
       score: 0,
       lives: 3,
       wave: 1,
+      totalShotsFired: 0,
       ...this.buildWaveState(1),
     }
     this.notifyChange()
@@ -503,10 +514,7 @@ export class GameEngine {
 
   // Compute UFO score based on shot count at time of kill
   private computeUfoScore(): number {
-    const shots = this.state.totalShotsFired
-    if (shots % 16 === 7) return 300
-    const pick = Math.floor(Math.random() * 3)
-    return [50, 100, 150][pick]
+    return computeUfoScore(this.state.totalShotsFired)
   }
 
   private checkCollisions() {
