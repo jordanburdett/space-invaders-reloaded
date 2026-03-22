@@ -13,7 +13,7 @@ import {
   FORM_STEP_PX,
   ALIEN_W,
 } from './constants.ts'
-import { AlienType, type Alien } from './types.ts'
+import { AlienType, FormationVariant, type Alien } from './types.ts'
 
 // Return alien type for a given row (0-indexed from top)
 export function alienTypeForRow(row: number): AlienType {
@@ -126,4 +126,61 @@ export function shuffleArray<T>(arr: T[]): T[] {
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
   }
   return arr
+}
+
+// Build a formation based on a FormationVariant
+// Returns aliens with alive=true only for the cells included in that variant
+export function createFormationFromVariant(variant: FormationVariant): Alien[] {
+  // Build full formation first
+  const all: Alien[] = []
+  for (let row = 0; row < ALIEN_ROWS; row++) {
+    for (let col = 0; col < ALIEN_COLS; col++) {
+      all.push({
+        col,
+        row,
+        type: alienTypeForRow(row),
+        alive: false, // default dead; variants below mark alive
+        animFrame: 0,
+      })
+    }
+  }
+
+  const setAlive = (row: number, col: number) => {
+    const idx = row * ALIEN_COLS + col
+    if (idx >= 0 && idx < all.length) all[idx].alive = true
+  }
+
+  if (variant === FormationVariant.FULL) {
+    // All 55 aliens alive
+    for (const a of all) a.alive = true
+  } else if (variant === FormationVariant.BOTTOM_MISSING) {
+    // 33 aliens: rows 0-2 only (squid row + 2 crab rows — no octopuses)
+    for (let row = 0; row <= 2; row++) {
+      for (let col = 0; col < ALIEN_COLS; col++) {
+        setAlive(row, col)
+      }
+    }
+  } else if (variant === FormationVariant.SPARSE) {
+    // Alternating columns: 0, 2, 4, 6, 8, 10 — all rows (30 aliens)
+    for (let row = 0; row < ALIEN_ROWS; row++) {
+      for (let col = 0; col < ALIEN_COLS; col += 2) {
+        setAlive(row, col)
+      }
+    }
+  } else if (variant === FormationVariant.WEDGE) {
+    // Outer columns only: 0, 1, 9, 10 — all rows (20 aliens)
+    const outerCols = [0, 1, 9, 10]
+    for (let row = 0; row < ALIEN_ROWS; row++) {
+      for (const col of outerCols) {
+        setAlive(row, col)
+      }
+    }
+  }
+
+  return all
+}
+
+// Count alive aliens in a formation
+export function countAlive(aliens: Alien[]): number {
+  return aliens.filter(a => a.alive).length
 }

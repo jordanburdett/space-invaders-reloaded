@@ -21,6 +21,25 @@ export const GameMode = {
 } as const
 export type GameMode = (typeof GameMode)[keyof typeof GameMode]
 
+// FormationVariant — controls which aliens appear at the start of a daily wave
+export const FormationVariant = {
+  FULL: 'full',               // all 55 aliens (11x5)
+  BOTTOM_MISSING: 'bottom-missing', // 33 aliens (11x3 — no octopuses, rows 0-2)
+  SPARSE: 'sparse',           // alternating columns only (cols 0,2,4,6,8,10 — 30 aliens)
+  WEDGE: 'wedge',             // outer columns only (cols 0,1,9,10 — 20 aliens)
+} as const
+export type FormationVariant = (typeof FormationVariant)[keyof typeof FormationVariant]
+
+// WaveConfig — per-wave settings for Daily Challenge
+export interface WaveConfig {
+  formation: FormationVariant
+  stepIntervalOffset: number  // ms added to base step interval (negative = faster)
+  bombRateMultiplier: number  // multiplier applied to bomb drop chance
+}
+
+// WaveResult — outcome of each daily wave slot
+export type WaveResult = 'cleared' | 'died' | 'unreached'
+
 export interface Alien {
   col: number
   row: number
@@ -79,4 +98,8 @@ export interface GameState {
   ufo: UFO
   ufoTimer: number   // ms countdown until next UFO spawn
   totalShotsFired: number
+  // Daily challenge fields (only used when mode === GameMode.DAILY)
+  dailyWaveConfigs: WaveConfig[] | null   // pre-generated 10-wave config sequence
+  waveResults: WaveResult[]               // outcome per wave slot (length 10)
+  currentBombRateMultiplier: number       // from current WaveConfig (default 1.0)
 }

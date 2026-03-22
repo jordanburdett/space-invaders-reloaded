@@ -42,6 +42,8 @@ import {
 } from './constants.ts'
 import {
   createFormation,
+  createFormationFromVariant,
+  countAlive,
   computeStepInterval,
   checkFormationEdge,
   getBottomAliens,
@@ -51,7 +53,8 @@ import {
   formationOriginForWave,
   getFormationBounds,
 } from './formation.ts'
-import { AlienType, GameScreen, GameMode, type GameState } from './types.ts'
+import { AlienType, GameScreen, GameMode, type GameState, type WaveConfig, type WaveResult } from './types.ts'
+import { generateDailyWaves, getDailySeed, saveDailyResult } from './daily.ts'
 import { createBunkers, bunkerAABBTest, hitTestBunker, carveCrater } from './bunkers.ts'
 import type { AudioEngine } from './audio.ts'
 
@@ -205,6 +208,15 @@ export class GameEngine {
   }
 
   startGame(mode: GameMode) {
+    let dailyWaveConfigs: WaveConfig[] | null = null
+    let waveResults: WaveResult[] = []
+
+    if (mode === GameMode.DAILY) {
+      const seed = getDailySeed()
+      dailyWaveConfigs = generateDailyWaves(seed)
+      waveResults = Array(10).fill('unreached') as WaveResult[]
+    }
+
     this.state = {
       ...this.state,
       screen: GameScreen.PLAYING,
@@ -213,7 +225,10 @@ export class GameEngine {
       lives: 3,
       wave: 1,
       totalShotsFired: 0,
-      ...this.buildWaveState(1),
+      dailyWaveConfigs,
+      waveResults,
+      currentBombRateMultiplier: dailyWaveConfigs ? dailyWaveConfigs[0].bombRateMultiplier : 1.0,
+      ...this.buildWaveState(1, dailyWaveConfigs ? dailyWaveConfigs[0] : null),
     }
     this.notifyChange()
   }
@@ -261,12 +276,23 @@ export class GameEngine {
       ufo: { active: false, x: 0, y: UFO_Y, hitScore: 0, popupFrames: 0 },
       ufoTimer: this.randomUfoDelay(),
       totalShotsFired: 0,
+      dailyWaveConfigs: null,
+      waveResults: [],
+      currentBombRateMultiplier: 1.0,
     }
   }
 
-  private buildWaveState(wave: number): Partial<GameState> {
-    const aliens = createFormation()
+  private buildWaveState(wave: number, waveConfig: WaveConfig | null = null): Partial<GameState> {
+    const aliens = waveConfig
+      ? createFormationFromVariant(waveConfig.formation)
+      : createFormation()
+    const aliveCount = countAlive(aliens)
     const origin = formationOriginForWave()
+    const baseInterval = computeStepInterval(aliveCount, wave)
+    const stepInterval = waveConfig
+      ? Math.max(80, baseInterval + waveConfig.stepIntervalOffset)
+      : baseInterval
+
     return {
       wave,
       aliens,
@@ -274,12 +300,13 @@ export class GameEngine {
       formY: origin.y,
       formDir: 1,
       stepTimer: 0,
-      stepInterval: computeStepInterval(55, wave),
+      stepInterval,
       playerBullet: { x: 0, y: 0, active: false },
       alienBombs: [],
       waveClearTimer: 0,
       gameOverHandled: false,
       bunkers: createBunkers(),
+      currentBombRateMultiplier: waveConfig ? waveConfig.bombRateMultiplier : 1.0,
     }
   }
 
@@ -368,9 +395,29 @@ export class GameEngine {
       s.waveClearTimer -= dt
       if (s.waveClearTimer <= 0) {
         s.waveClearTimer = 0
+        // In daily mode: check if we've completed all 10 waves
+        if (s.mode === GameMode.DAILY && s.dailyWaveConfigs) {
+          const currentWaveIndex = s.wave - 1
+          if (currentWaveIndex < 10) {
+            s.waveResults[currentWaveIndex] = 'cleared'
+          }
+          // If wave 10 cleared, trigger game over (win state)
+          if (s.wave >= 10) {
+            this.saveDailyResultAndTrigger()
+            return
+          }
+        }
+
         // Start next wave
         const nextWave = s.wave + 1
-        const ws = this.buildWaveState(nextWave)
+        let nextWaveConfig: WaveConfig | null = null
+        if (s.mode === GameMode.DAILY && s.dailyWaveConfigs) {
+          const nextIndex = nextWave - 1
+          if (nextIndex < s.dailyWaveConfigs.length) {
+            nextWaveConfig = s.dailyWaveConfigs[nextIndex]
+          }
+        }
+        const ws = this.buildWaveState(nextWave, nextWaveConfig)
         Object.assign(s, ws)
       }
       return
@@ -446,6 +493,11 @@ export class GameEngine {
 
     const eligible = getBottomAliens(s.aliens)
     if (eligible.length === 0) return
+
+    // Apply bomb rate multiplier: higher values increase drop chance
+    // Multiplier < 1 reduces drop probability, > 1 increases it
+    const dropChance = Math.min(1.0, 0.6 * s.currentBombRateMultiplier)
+    if (Math.random() > dropChance) return
 
     const shuffled = shuffleArray([...eligible])
     const count = Math.floor(Math.random() * 3) + 1
@@ -666,8 +718,54 @@ export class GameEngine {
       s.highScore = s.score
       this.saveHighScore(s.highScore)
     }
+    // In daily mode, record that the current wave was died-on
+    if (s.mode === GameMode.DAILY) {
+      const currentWaveIndex = s.wave - 1
+      if (currentWaveIndex >= 0 && currentWaveIndex < 10) {
+        s.waveResults[currentWaveIndex] = 'died'
+      }
+      this.saveDailyResultAndTrigger()
+      return
+    }
     s.screen = GameScreen.GAME_OVER
     this.notifyChange()
+  }
+
+  private saveDailyResultAndTrigger() {
+    const s = this.state
+    s.gameOverHandled = true
+    if (s.score > s.highScore) {
+      s.highScore = s.score
+      this.saveHighScore(s.highScore)
+    }
+    const wavesCleared = s.waveResults.filter(r => r === 'cleared').length
+    saveDailyResult({
+      wavesCleared,
+      finalScore: s.score,
+      waveResults: [...s.waveResults],
+    })
+    s.screen = GameScreen.GAME_OVER
+    this.notifyChange()
+  }
+
+  // Public accessor for daily wave results (used by result card component)
+  getWaveResults(): WaveResult[] {
+    return this.state.waveResults
+  }
+
+  // Public method to add a touch-based delta to player position
+  applyTouchDelta(delta: number) {
+    if (this.state.screen !== GameScreen.PLAYING) return
+    if (this.state.waveClearTimer > 0) return
+    this.state.playerX = Math.max(
+      PLAYER_W / 2,
+      Math.min(CANVAS_W - PLAYER_W / 2, this.state.playerX + delta)
+    )
+  }
+
+  // Public method to fire from touch controls
+  touchFire() {
+    this.tryFire()
   }
 
   // -------------------------------------------------------------------------

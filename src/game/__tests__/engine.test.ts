@@ -2,12 +2,14 @@ import { describe, it, expect } from 'vitest'
 import {
   computeStepInterval,
   createFormation,
+  createFormationFromVariant,
+  countAlive,
   getBottomAliens,
   checkFormationEdge,
   alienCanvasX,
 } from '../formation.ts'
 import { aabbOverlap } from '../GameEngine.ts'
-import { AlienType } from '../types.ts'
+import { AlienType, FormationVariant } from '../types.ts'
 import {
   ALIEN_COLS,
   ALIEN_ROWS,
@@ -236,5 +238,47 @@ describe('alienCanvasX', () => {
 
   it('col 1 returns formX + ALIEN_CELL_W', () => {
     expect(alienCanvasX(1, 100)).toBe(100 + ALIEN_CELL_W)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// createFormationFromVariant
+// ---------------------------------------------------------------------------
+describe('createFormationFromVariant', () => {
+  it('FULL — 55 alive aliens', () => {
+    const aliens = createFormationFromVariant(FormationVariant.FULL)
+    expect(countAlive(aliens)).toBe(55)
+    expect(aliens).toHaveLength(ALIEN_COLS * ALIEN_ROWS)
+  })
+
+  it('BOTTOM_MISSING — 33 alive aliens (rows 0-2 only)', () => {
+    const aliens = createFormationFromVariant(FormationVariant.BOTTOM_MISSING)
+    expect(countAlive(aliens)).toBe(33) // 11 cols * 3 rows
+    // Rows 3-4 should all be dead
+    const octopusRows = aliens.filter(a => a.row >= 3)
+    octopusRows.forEach(a => expect(a.alive).toBe(false))
+  })
+
+  it('SPARSE — 30 alive aliens (even columns only)', () => {
+    const aliens = createFormationFromVariant(FormationVariant.SPARSE)
+    expect(countAlive(aliens)).toBe(30) // 6 cols * 5 rows
+    // Odd columns should all be dead
+    const oddCols = aliens.filter(a => a.col % 2 !== 0)
+    oddCols.forEach(a => expect(a.alive).toBe(false))
+  })
+
+  it('WEDGE — 20 alive aliens (outer columns only)', () => {
+    const aliens = createFormationFromVariant(FormationVariant.WEDGE)
+    expect(countAlive(aliens)).toBe(20) // 4 outer cols * 5 rows
+    // Inner columns (2-8) should all be dead
+    const innerCols = aliens.filter(a => a.col >= 2 && a.col <= 8)
+    innerCols.forEach(a => expect(a.alive).toBe(false))
+  })
+
+  it('all variants produce 55 total alien slots', () => {
+    for (const variant of Object.values(FormationVariant)) {
+      const aliens = createFormationFromVariant(variant)
+      expect(aliens).toHaveLength(ALIEN_COLS * ALIEN_ROWS)
+    }
   })
 })
