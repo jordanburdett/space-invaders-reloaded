@@ -28,6 +28,17 @@ import {
   COLOR_HUD_TEXT,
   OVERLAY_FONT,
   HUD_FONT,
+  BUNKER_W,
+  BUNKER_H,
+  BUNKER_COLOR,
+  UFO_Y,
+  UFO_W,
+  UFO_H,
+  UFO_SPEED,
+  UFO_COLOR,
+  UFO_SPAWN_MIN_MS,
+  UFO_SPAWN_MAX_MS,
+  UFO_POPUP_FRAMES,
 } from './constants.ts'
 import {
   createFormation,
@@ -41,6 +52,8 @@ import {
   getFormationBounds,
 } from './formation.ts'
 import { AlienType, GameScreen, GameMode, type GameState } from './types.ts'
+import { createBunkers, bunkerAABBTest, hitTestBunker, carveCrater } from './bunkers.ts'
+import type { AudioEngine } from './audio.ts'
 
 // ---------------------------------------------------------------------------
 // Pixel-art sprite definitions (7×5 grid, 1=filled, 0=empty)
@@ -139,6 +152,7 @@ export class GameEngine {
   private rafId: number | null = null
   private lastTime: number | null = null
   private onStateChange: (() => void) | null = null
+  private audio: AudioEngine | null = null
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -149,6 +163,10 @@ export class GameEngine {
     this.scanlineCanvas = this.buildScanlineCanvas()
     this.state = this.buildInitialState()
     this.attachInput()
+  }
+
+  setAudio(audio: AudioEngine) {
+    this.audio = audio
   }
 
   // -------------------------------------------------------------------------
@@ -228,6 +246,10 @@ export class GameEngine {
       keysDown: new Set(),
       waveClearTimer: 0,
       gameOverHandled: false,
+      bunkers: createBunkers(),
+      ufo: { active: false, x: 0, y: UFO_Y, hitScore: 0, popupFrames: 0 },
+      ufoTimer: this.randomUfoDelay(),
+      totalShotsFired: 0,
     }
   }
 
@@ -246,7 +268,12 @@ export class GameEngine {
       alienBombs: [],
       waveClearTimer: 0,
       gameOverHandled: false,
+      bunkers: createBunkers(),
     }
+  }
+
+  private randomUfoDelay(): number {
+    return UFO_SPAWN_MIN_MS + Math.random() * (UFO_SPAWN_MAX_MS - UFO_SPAWN_MIN_MS)
   }
 
   // -------------------------------------------------------------------------
@@ -262,6 +289,10 @@ export class GameEngine {
       if (e.code === 'Space' || e.code === 'KeyZ') {
         e.preventDefault()
         this.tryFire()
+      }
+      if (e.code === 'KeyM') {
+        this.audio?.toggleMute()
+        this.notifyChange()
       }
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
         e.preventDefault()
@@ -283,11 +314,13 @@ export class GameEngine {
     if (this.state.screen !== GameScreen.PLAYING) return
     if (this.state.waveClearTimer > 0) return
     if (!this.state.playerBullet.active) {
+      this.state.totalShotsFired++
       this.state.playerBullet = {
         x: this.state.playerX,
         y: PLAYER_Y - PLAYER_H / 2 - BULLET_H,
         active: true,
       }
+      this.audio?.playShoot()
     }
   }
 
@@ -333,6 +366,7 @@ export class GameEngine {
     this.updatePlayerBullet(dt)
     this.updateFormation(dt)
     this.updateAlienBombs(dt)
+    this.updateUfo(dt)
     this.checkCollisions()
     this.checkGameOver()
   }
@@ -383,6 +417,9 @@ export class GameEngine {
         s.formX += s.formDir * FORM_STEP_PX
       }
 
+      // Alien march beat
+      this.audio?.playAlienStep()
+
       // Drop bombs
       this.dropBombs()
     }
@@ -432,10 +469,95 @@ export class GameEngine {
     s.alienBombs = s.alienBombs.filter(b => b.active)
   }
 
+  private updateUfo(dt: number) {
+    const s = this.state
+
+    // Count down popup
+    if (s.ufo.popupFrames > 0) {
+      s.ufo.popupFrames--
+    }
+
+    if (s.ufo.active) {
+      s.ufo.x += UFO_SPEED * (dt / 1000)
+      if (s.ufo.x > CANVAS_W + UFO_W) {
+        // Flew off right edge — despawn without scoring
+        s.ufo.active = false
+        s.ufoTimer = this.randomUfoDelay()
+      }
+    } else if (s.ufo.popupFrames <= 0) {
+      // Count down to next spawn
+      s.ufoTimer -= dt
+      if (s.ufoTimer <= 0) {
+        s.ufo.active = true
+        s.ufo.x = -UFO_W
+        s.ufo.y = UFO_Y
+        s.ufo.hitScore = 0
+        s.ufo.popupFrames = 0
+        s.ufoTimer = this.randomUfoDelay()
+      }
+    }
+  }
+
+  // Compute UFO score based on shot count at time of kill
+  private computeUfoScore(): number {
+    const shots = this.state.totalShotsFired
+    if (shots % 16 === 7) return 300
+    const pick = Math.floor(Math.random() * 3)
+    return [50, 100, 150][pick]
+  }
+
   private checkCollisions() {
     const s = this.state
 
+    // Player bullet vs UFO
+    if (s.playerBullet.active && s.ufo.active) {
+      const bx = s.playerBullet.x - BULLET_W / 2
+      const by = s.playerBullet.y
+      if (aabbOverlap(bx, by, BULLET_W, BULLET_H, s.ufo.x, s.ufo.y, UFO_W, UFO_H)) {
+        const pts = this.computeUfoScore()
+        s.score += pts
+        if (s.score > s.highScore) {
+          s.highScore = s.score
+          this.saveHighScore(s.highScore)
+        }
+        s.ufo.hitScore = pts
+        s.ufo.popupFrames = UFO_POPUP_FRAMES
+        s.ufo.active = false
+        s.playerBullet.active = false
+        s.ufoTimer = this.randomUfoDelay()
+        this.audio?.playUfoHit()
+      }
+    }
+
     // Player bullet vs aliens
+    if (s.playerBullet.active) {
+      const bx = s.playerBullet.x - BULLET_W / 2
+      const by = s.playerBullet.y
+
+      // Check bunker first — bullet stops on live bunker pixel
+      if (bunkerAABBTest(s.bunkers, bx, by, BULLET_W, BULLET_H) >= 0) {
+        // Precise pixel check — use bullet centre
+        const hit = hitTestBunker(s.bunkers, s.playerBullet.x, s.playerBullet.y)
+        if (!hit) {
+          // Try bullet tip
+          const hitTip = hitTestBunker(s.bunkers, s.playerBullet.x, by)
+          if (hitTip) {
+            const b = s.bunkers[hitTip.bunkerIndex]
+            const lx = Math.floor(s.playerBullet.x - b.x)
+            const ly = Math.floor(by - b.y)
+            carveCrater(b, lx, ly, 5, 5)
+            s.playerBullet.active = false
+          }
+        } else {
+          const b = s.bunkers[hit.bunkerIndex]
+          const lx = Math.floor(s.playerBullet.x - b.x)
+          const ly = Math.floor(s.playerBullet.y - b.y)
+          carveCrater(b, lx, ly, 5, 5)
+          s.playerBullet.active = false
+        }
+      }
+    }
+
     if (s.playerBullet.active) {
       const bx = s.playerBullet.x - BULLET_W / 2
       const by = s.playerBullet.y
@@ -451,13 +573,32 @@ export class GameEngine {
             s.highScore = s.score
             this.saveHighScore(s.highScore)
           }
+          this.audio?.playAlienDeath()
 
           // Check wave clear
           const alive = s.aliens.filter(x => x.alive)
           if (alive.length === 0) {
             s.waveClearTimer = WAVE_CLEAR_DURATION_MS
+            this.audio?.playWaveClear()
           }
           break
+        }
+      }
+    }
+
+    // Alien bombs vs bunkers — erode from top, bomb continues
+    for (const bomb of s.alienBombs) {
+      if (!bomb.active) continue
+      const bx = bomb.x - BOMB_W / 2
+      const by = bomb.y - BOMB_H / 2
+      if (bunkerAABBTest(s.bunkers, bx, by, BOMB_W, BOMB_H) >= 0) {
+        const hit = hitTestBunker(s.bunkers, bomb.x, bomb.y - BOMB_H / 2)
+        if (hit) {
+          const b = s.bunkers[hit.bunkerIndex]
+          const lx = Math.floor(bomb.x - b.x)
+          const ly = Math.floor((bomb.y - BOMB_H / 2) - b.y)
+          carveCrater(b, lx, ly, 3, 3)
+          // bomb continues (does NOT despawn)
         }
       }
     }
@@ -472,6 +613,7 @@ export class GameEngine {
       if (aabbOverlap(bx, by, BOMB_W, BOMB_H, px, py, PLAYER_W, PLAYER_H)) {
         bomb.active = false
         s.lives -= 1
+        this.audio?.playPlayerDeath()
         if (s.lives <= 0) {
           this.triggerGameOver()
           return
@@ -624,6 +766,8 @@ export class GameEngine {
 
   private drawGame() {
     this.drawHUD()
+    this.drawBunkers()
+    this.drawUfo()
     this.drawAliens()
     this.drawPlayer()
     this.drawPlayerBullet()
@@ -631,6 +775,48 @@ export class GameEngine {
 
     if (this.state.waveClearTimer > 0) {
       this.drawWaveClearOverlay()
+    }
+  }
+
+  private drawBunkers() {
+    const ctx = this.ctx
+    ctx.fillStyle = BUNKER_COLOR
+    for (const bunker of this.state.bunkers) {
+      for (let row = 0; row < BUNKER_H; row++) {
+        for (let col = 0; col < BUNKER_W; col++) {
+          if (bunker.pixels[row * BUNKER_W + col]) {
+            ctx.fillRect(bunker.x + col, bunker.y + row, 1, 1)
+          }
+        }
+      }
+    }
+  }
+
+  private drawUfo() {
+    const ctx = this.ctx
+    const s = this.state
+
+    if (s.ufo.active) {
+      // Draw a simple UFO sprite: dome + saucer body
+      ctx.fillStyle = UFO_COLOR
+      // Body (wide oval)
+      ctx.fillRect(s.ufo.x + 4, s.ufo.y + UFO_H / 2, UFO_W - 8, UFO_H / 2)
+      // Dome (narrower, top half)
+      ctx.fillRect(s.ufo.x + 12, s.ufo.y, UFO_W - 24, UFO_H / 2)
+      // Decorative lights
+      ctx.fillStyle = '#FF80FF'
+      ctx.fillRect(s.ufo.x + 8, s.ufo.y + UFO_H / 2 + 2, 4, 3)
+      ctx.fillRect(s.ufo.x + UFO_W / 2 - 2, s.ufo.y + UFO_H / 2 + 2, 4, 3)
+      ctx.fillRect(s.ufo.x + UFO_W - 12, s.ufo.y + UFO_H / 2 + 2, 4, 3)
+    }
+
+    // Score popup after UFO hit
+    if (!s.ufo.active && s.ufo.popupFrames > 0) {
+      ctx.fillStyle = UFO_COLOR
+      ctx.font = 'bold 14px monospace'
+      ctx.textAlign = 'center'
+      // Show at the approximate position where the UFO was hit
+      ctx.fillText(`${s.ufo.hitScore}`, s.ufo.x + UFO_W / 2, s.ufo.y + UFO_H)
     }
   }
 

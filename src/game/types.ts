@@ -42,6 +42,20 @@ export interface AlienBomb {
   phase: number // for squiggle animation
 }
 
+export interface Bunker {
+  x: number        // left edge of the 48px wide bunker
+  y: number        // top edge of the 32px tall bunker
+  pixels: Uint8Array // 48*32 = 1536 bytes; 1=alive, 0=dead
+}
+
+export interface UFO {
+  active: boolean
+  x: number
+  y: number
+  hitScore: number   // score to award when hit (0 until computed at spawn)
+  popupFrames: number // >0 while showing score popup
+}
+
 export interface GameState {
   screen: GameScreen
   mode: GameMode
@@ -61,4 +75,8 @@ export interface GameState {
   keysDown: Set<string>
   waveClearTimer: number // >0 when showing wave clear overlay
   gameOverHandled: boolean
+  bunkers: Bunker[]
+  ufo: UFO
+  ufoTimer: number   // ms countdown until next UFO spawn
+  totalShotsFired: number
 }

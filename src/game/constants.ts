@@ -72,3 +72,20 @@ export const DT_CAP_MS = 50
 
 // Wave clear overlay duration
 export const WAVE_CLEAR_DURATION_MS = 1500
+
+// Bunkers
+export const BUNKER_COUNT = 4
+export const BUNKER_W = 48
+export const BUNKER_H = 32
+export const BUNKER_Y = 460 // top edge y on 600px canvas
+export const BUNKER_COLOR = '#4A5C2A'
+
+// UFO mystery saucer
+export const UFO_Y = 32
+export const UFO_W = 40
+export const UFO_H = 16
+export const UFO_SPEED = 120 // px/s
+export const UFO_COLOR = '#E050E0'
+export const UFO_SPAWN_MIN_MS = 25000
+export const UFO_SPAWN_MAX_MS = 30000
+export const UFO_POPUP_FRAMES = 60
