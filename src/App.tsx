@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import { GameCanvas } from './components/GameCanvas.tsx'
 import { DailyResultCard } from './components/DailyResultCard.tsx'
 import { getDailyResult, type DailyResult } from './game/daily.ts'
@@ -21,13 +21,6 @@ function App() {
 
   const handleCloseResult = useCallback(() => {
     setPendingResult(null)
-  }, [])
-
-  // On mount, check if the user arrived with a daily result already stored
-  // (e.g., they refreshed the page after playing). We just make it available
-  // but don't auto-show it — the user will see it after clicking DAILY WAVE.
-  useEffect(() => {
-    // No-op: result is shown on demand via handleShowDailyResult
   }, [])
 
   return (

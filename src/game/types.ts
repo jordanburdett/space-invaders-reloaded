@@ -98,6 +98,7 @@ export interface GameState {
   ufo: UFO
   ufoTimer: number   // ms countdown until next UFO spawn
   totalShotsFired: number
+  stepIntervalOffset: number              // ms offset applied to base step interval (from WaveConfig; 0 in classic mode)
   // Daily challenge fields (only used when mode === GameMode.DAILY)
   dailyWaveConfigs: WaveConfig[] | null   // pre-generated 10-wave config sequence
   waveResults: WaveResult[]               // outcome per wave slot (length 10)

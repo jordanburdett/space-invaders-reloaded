@@ -3,7 +3,7 @@ import { GameEngine } from '../game/GameEngine.ts'
 import { AudioEngine } from '../game/audio.ts'
 import { CANVAS_W, CANVAS_H } from '../game/constants.ts'
 import { getDailyResult, type DailyResult } from '../game/daily.ts'
-import { GameScreen, GameMode } from '../game/types.ts'
+import { GameScreen } from '../game/types.ts'
 import { FireButton } from './FireButton.tsx'
 
 interface GameCanvasProps {
@@ -32,20 +32,15 @@ export function GameCanvas({ onDailyComplete, onShowDailyResult }: GameCanvasPro
     engine.setAudio(audio)
     engineRef.current = engine
 
-    // Listen for state changes to detect daily game completion
+    // Listen for state changes to update UI
     engine.setOnStateChange(() => {
       const state = engine.getState()
       setIsPlaying(state.screen === GameScreen.PLAYING)
+    })
 
-      if (
-        state.screen === GameScreen.GAME_OVER &&
-        state.mode === GameMode.DAILY
-      ) {
-        const result = getDailyResult()
-        if (result && onDailyComplete) {
-          onDailyComplete(result)
-        }
-      }
+    // Receive the daily result directly from the engine (avoids localStorage round-trip)
+    engine.setOnDailyComplete((result) => {
+      onDailyComplete?.(result)
     })
 
     engine.start()

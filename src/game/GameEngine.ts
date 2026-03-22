@@ -39,6 +39,7 @@ import {
   UFO_SPAWN_MIN_MS,
   UFO_SPAWN_MAX_MS,
   UFO_POPUP_FRAMES,
+  STEP_MIN_MS,
 } from './constants.ts'
 import {
   createFormation,
@@ -54,7 +55,7 @@ import {
   getFormationBounds,
 } from './formation.ts'
 import { AlienType, GameScreen, GameMode, type GameState, type WaveConfig, type WaveResult } from './types.ts'
-import { generateDailyWaves, getDailySeed, saveDailyResult } from './daily.ts'
+import { generateDailyWaves, getDailySeed, saveDailyResult, type DailyResult } from './daily.ts'
 import { createBunkers, bunkerAABBTest, hitTestBunker, carveCrater } from './bunkers.ts'
 import type { AudioEngine } from './audio.ts'
 
@@ -165,6 +166,7 @@ export class GameEngine {
   private rafId: number | null = null
   private lastTime: number | null = null
   private onStateChange: (() => void) | null = null
+  private onDailyCompleteCallback: ((result: DailyResult) => void) | null = null
   private audio: AudioEngine | null = null
 
   constructor(canvas: HTMLCanvasElement) {
@@ -188,6 +190,10 @@ export class GameEngine {
 
   setOnStateChange(cb: () => void) {
     this.onStateChange = cb
+  }
+
+  setOnDailyComplete(cb: (result: DailyResult) => void) {
+    this.onDailyCompleteCallback = cb
   }
 
   getState(): GameState {
@@ -276,6 +282,7 @@ export class GameEngine {
       ufo: { active: false, x: 0, y: UFO_Y, hitScore: 0, popupFrames: 0 },
       ufoTimer: this.randomUfoDelay(),
       totalShotsFired: 0,
+      stepIntervalOffset: 0,
       dailyWaveConfigs: null,
       waveResults: [],
       currentBombRateMultiplier: 1.0,
@@ -288,10 +295,9 @@ export class GameEngine {
       : createFormation()
     const aliveCount = countAlive(aliens)
     const origin = formationOriginForWave()
+    const stepIntervalOffset = waveConfig ? waveConfig.stepIntervalOffset : 0
     const baseInterval = computeStepInterval(aliveCount, wave)
-    const stepInterval = waveConfig
-      ? Math.max(80, baseInterval + waveConfig.stepIntervalOffset)
-      : baseInterval
+    const stepInterval = Math.max(STEP_MIN_MS, baseInterval + stepIntervalOffset)
 
     return {
       wave,
@@ -301,6 +307,7 @@ export class GameEngine {
       formDir: 1,
       stepTimer: 0,
       stepInterval,
+      stepIntervalOffset,
       playerBullet: { x: 0, y: 0, active: false },
       alienBombs: [],
       waveClearTimer: 0,
@@ -458,8 +465,8 @@ export class GameEngine {
     const alive = s.aliens.filter(a => a.alive)
     if (alive.length === 0) return
 
-    // Update step interval based on alive count
-    s.stepInterval = computeStepInterval(alive.length, s.wave)
+    // Update step interval based on alive count, preserving the wave's speed offset
+    s.stepInterval = Math.max(STEP_MIN_MS, computeStepInterval(alive.length, s.wave) + s.stepIntervalOffset)
     s.stepTimer += dt
 
     if (s.stepTimer >= s.stepInterval) {
@@ -739,11 +746,13 @@ export class GameEngine {
       this.saveHighScore(s.highScore)
     }
     const wavesCleared = s.waveResults.filter(r => r === 'cleared').length
-    saveDailyResult({
+    const result: DailyResult = {
       wavesCleared,
       finalScore: s.score,
       waveResults: [...s.waveResults],
-    })
+    }
+    saveDailyResult(result)
+    this.onDailyCompleteCallback?.(result)
     s.screen = GameScreen.GAME_OVER
     this.notifyChange()
   }
